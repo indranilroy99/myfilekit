@@ -1739,11 +1739,11 @@ function AnnotatePdfTool({ tool }: { tool: Tool }) {
     <ToolForm status={status} onReset={reset}>
       <div className="surface-muted wabi-card-edge grid gap-1 p-4 text-sm font-semibold leading-6 text-neutral-600">
         <p className="text-xs font-bold uppercase text-neutral-500">How this works — and its limits</p>
-        <p className="text-[var(--foreground)]">Pick a tool, mark up the page, navigate pages, then export. Your markup is <strong>flattened (burned) into the page</strong> on export.</p>
+        <p className="text-[var(--foreground)]">Pick a tool, mark up the page, navigate pages, then export — <strong>flattened</strong> (burned into the page) or as <strong>editable annotations</strong> (real /Annot objects).</p>
         <ul className="ml-4 list-disc">
-          <li>Flattened markup renders <strong>identically in every reader</strong> and cannot be tampered with as data — but it is <strong>not reader-editable</strong> (no selectable /Annot objects). Edit here before exporting.</li>
+          <li><strong>Flattened</strong> markup renders identically in every reader and cannot be tampered with as data — but it is not reader-editable, and note text is English and common European letters only.</li>
+          <li><strong>Editable</strong> markup can be selected, moved, edited, or deleted in other readers, and note text can be any language — but each reader draws the marks from their properties, so minor rendering differences are possible.</li>
           <li>The original page content stays intact <strong>underneath</strong> the markup; a highlight is drawn as a translucent marker over it.</li>
-          <li>Text notes and sticky notes are <strong>English and common European letters only</strong> — no CJK or emoji.</li>
           <li>To permanently remove content rather than mark it up, use <a className="underline" href="#redact-pdf-tool">Redact PDF</a>.</li>
         </ul>
       </div>
