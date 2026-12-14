@@ -56,7 +56,9 @@ async function loadFontBytes(kind) {
         return new Uint8Array(await response.arrayBuffer());
       }
       const { readFile } = await import("node:fs/promises");
-      return new Uint8Array(await readFile(new URL(`../../assets/vendor/fonts/${file}`, import.meta.url)));
+      // @vite-ignore keeps Vite from turning this Node-only path into a
+      // build-time glob that imports every file in the fonts directory.
+      return new Uint8Array(await readFile(new URL(/* @vite-ignore */ `../../assets/vendor/fonts/${file}`, import.meta.url)));
     })().catch((error) => {
       fontBytesCache.delete(kind); // a failed fetch must not poison later tries
       throw error;

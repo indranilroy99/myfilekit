@@ -24,7 +24,7 @@
 </p>
 
 [![Version](https://img.shields.io/badge/version-4.2.0-2563eb)](./package.json)
-[![Tests](https://img.shields.io/badge/tests-376%20passing-16a34a)](./tests/core.test.js)
+[![Tests](https://img.shields.io/badge/tests-380%20passing-16a34a)](./tests/core.test.js)
 [![Tools](https://img.shields.io/badge/tools-107%20local-2563eb)](./src/registry/tools.registry.js)
 [![Security](https://img.shields.io/badge/npm%20audit-0%20known%20vulnerabilities-16a34a)](./SECURITY.md)
 
