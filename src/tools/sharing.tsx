@@ -474,6 +474,24 @@ function WhiteboardTool() {
     };
   }, []);
 
+  // A peer who connects receives everything already on this board, so both
+  // sides start from the same picture instead of only syncing from now on.
+  // Paced with waitForDrain so a full board cannot balloon the send buffer.
+  const sendHistory = async () => {
+    const link = linkRef.current;
+    if (!link?.isOpen()) return;
+    try {
+      for (const stroke of strokesRef.current) {
+        if (stroke.remote) continue;
+        await link.waitForDrain();
+        if (linkRef.current !== link || !link.isOpen()) return;
+        link.sendFrame(encodeJsonFrame(FRAME_KIND.STROKE, serializeStrokeChunk(stroke, 0, true)));
+      }
+    } catch {
+      // The peer vanished mid-replay. They miss history; nothing local is harmed.
+    }
+  };
+
   const sendStroke = (stroke: any, final: boolean) => {
     const link = linkRef.current;
     if (!link?.isOpen()) {
@@ -567,7 +585,11 @@ function WhiteboardTool() {
         const chunk = deserializeStrokeChunk(decodeJsonFrame(frame));
         // Namespace the peer's ids so a crafted id cannot reach a local stroke.
         chunk.stroke.id = `peer-${chunk.stroke.id}`;
-        const existing = remoteRef.current.get(chunk.stroke.id) || null;
+        // Look in the finished strokes too, so a history replay after a
+        // reconnect replaces a stroke instead of duplicating it.
+        const existing = remoteRef.current.get(chunk.stroke.id)
+          || strokesRef.current.find((stroke: any) => stroke.id === chunk.stroke.id)
+          || null;
         if (!existing && strokesRef.current.length >= MAX_STROKES) throw new Error(`This board is full at ${MAX_STROKES} strokes, so new strokes from your peer are being ignored. Export and clear to carry on.`);
         const merged = mergeStrokeChunk(existing, chunk);
         const position = existing ? strokesRef.current.indexOf(existing) : -1;
@@ -607,7 +629,10 @@ function WhiteboardTool() {
     const link = createPeerLink({
       iceServersText: iceEnabled ? iceText : "",
       onFrame: handleFrame,
-      onOpen: () => setConnected(true),
+      onOpen: () => {
+        setConnected(true);
+        void sendHistory();
+      },
       onClose: () => {
         setConnected(false);
         setStatus({ tone: "idle", message: "Your peer disconnected. Everything already on your board stays, and you can keep drawing." });

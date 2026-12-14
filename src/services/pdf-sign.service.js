@@ -73,6 +73,37 @@ const HASH_BY_OID = {
   "2.16.840.1.101.3.4.2.3": "SHA-512",
 };
 
+// The WebCrypto named curves, keyed by the OID that appears as the EC key's
+// algorithm parameters in both PKCS#8 and SubjectPublicKeyInfo.
+const CURVE_BY_OID = {
+  "1.2.840.10045.3.1.7": { name: "P-256", bytes: 32 },
+  "1.3.132.0.34": { name: "P-384", bytes: 48 },
+  "1.3.132.0.35": { name: "P-521", bytes: 66 },
+};
+
+function curveOidOf(algorithm) {
+  return algorithm?.algorithmParams?.valueBlock?.toString?.() || "";
+}
+
+// CMS carries an ECDSA signature as DER ECDSA-Sig-Value (SEQUENCE of two
+// INTEGERs, RFC 5753); WebCrypto verifies the raw fixed-width r||s form.
+function ecdsaDerToRaw(signature, fieldBytes) {
+  const der = toBytes(signature);
+  // Already raw (some producers skip the DER wrapping).
+  if (der.length === fieldBytes * 2 && der[0] !== 0x30) return der;
+  const schema = asn1js.fromBER(bufOf(der));
+  const parts = schema.offset !== -1 ? schema.result?.valueBlock?.value : null;
+  if (!Array.isArray(parts) || parts.length !== 2) throw new UnsupportedKeyError("malformed ECDSA signature");
+  const out = new Uint8Array(fieldBytes * 2);
+  for (let i = 0; i < 2; i++) {
+    let intBytes = new Uint8Array(parts[i].valueBlock.valueHexView || parts[i].valueBlock.valueHex);
+    while (intBytes.length > fieldBytes && intBytes[0] === 0) intBytes = intBytes.subarray(1);
+    if (intBytes.length > fieldBytes) throw new UnsupportedKeyError("ECDSA signature does not match the curve size");
+    out.set(intBytes, fieldBytes * (i + 1) - intBytes.length);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Byte helpers
 // ---------------------------------------------------------------------------
@@ -755,19 +786,28 @@ export async function loadPkcs12(source, password) {
 
   const pkcs8 = privateKeyInfo.toSchema().toBER();
   const keyAlgOid = privateKeyInfo.privateKeyAlgorithm.algorithmId;
-  if (keyAlgOid !== OID.rsaEncryption) {
-    // Signing and offline verification are implemented for RSA only. Refusing
-    // is more honest than emitting a signature this tool cannot itself verify.
-    throw new Error("This certificate uses a non-RSA key, which this tool does not sign with. Use an RSA certificate.");
+  let privateKey;
+  let keyType;
+  if (keyAlgOid === OID.rsaEncryption) {
+    privateKey = await webcrypto.subtle.importKey("pkcs8", pkcs8, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+    keyType = "RSA";
+  } else if (keyAlgOid === OID.ecPublicKey) {
+    const curve = CURVE_BY_OID[curveOidOf(privateKeyInfo.privateKeyAlgorithm)];
+    if (!curve) throw new Error("This certificate's EC key uses a curve this tool does not support. Use P-256, P-384, or P-521.");
+    privateKey = await webcrypto.subtle.importKey("pkcs8", pkcs8, { name: "ECDSA", namedCurve: curve.name }, false, ["sign"]);
+    keyType = "EC";
+  } else {
+    // Signing and offline verification cover RSA and ECDSA. Refusing anything
+    // else is more honest than emitting a signature this tool cannot verify.
+    throw new Error("This certificate's key type is not supported. Use an RSA or EC (P-256/P-384/P-521) certificate.");
   }
-  const privateKey = await webcrypto.subtle.importKey("pkcs8", pkcs8, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
 
   return {
     signerCert,
     chain,
     allCerts: certs,
     privateKey,
-    keyType: "RSA",
+    keyType,
     subjectCommonName: certCommonName(signerCert, "subject"),
     issuerCommonName: certCommonName(signerCert, "issuer"),
     serialHex: certSerialHex(signerCert),
@@ -1786,7 +1826,7 @@ async function verifyOneSignature(pdfBytes, range, contentsBytes, audit = { pres
   let detail;
   if (unsupported) {
     verdict = "unsupported";
-    detail = "This signature uses a non-RSA key. This offline tool verifies RSA signatures only, so its cryptographic validity was not checked here.";
+    detail = "This signature uses a key this offline tool cannot verify (RSA and EC P-256/P-384/P-521 are supported), so its cryptographic validity was not checked here.";
   } else if (signatureValid && integrity) {
     verdict = coversWholeDocument ? "valid" : "valid-partial";
     detail = coversWholeDocument
@@ -1843,13 +1883,19 @@ class UnsupportedKeyError extends Error {}
 
 async function verifySignature(cert, hashName, signature, data) {
   const alg = cert.subjectPublicKeyInfo.algorithm.algorithmId;
-  if (alg !== OID.rsaEncryption) {
-    // Only RSA is verified offline here (matching what this tool signs).
-    throw new UnsupportedKeyError("non-RSA signer key");
-  }
   const spki = cert.subjectPublicKeyInfo.toSchema().toBER();
-  const key = await webcrypto.subtle.importKey("spki", spki, { name: "RSASSA-PKCS1-v1_5", hash: hashName }, false, ["verify"]);
-  return webcrypto.subtle.verify("RSASSA-PKCS1-v1_5", key, bufOf(signature), bufOf(data));
+  if (alg === OID.rsaEncryption) {
+    const key = await webcrypto.subtle.importKey("spki", spki, { name: "RSASSA-PKCS1-v1_5", hash: hashName }, false, ["verify"]);
+    return webcrypto.subtle.verify("RSASSA-PKCS1-v1_5", key, bufOf(signature), bufOf(data));
+  }
+  if (alg === OID.ecPublicKey) {
+    const curve = CURVE_BY_OID[curveOidOf(cert.subjectPublicKeyInfo.algorithm)];
+    if (!curve) throw new UnsupportedKeyError("unsupported EC curve");
+    const key = await webcrypto.subtle.importKey("spki", spki, { name: "ECDSA", namedCurve: curve.name }, false, ["verify"]);
+    return webcrypto.subtle.verify({ name: "ECDSA", hash: hashName }, key, bufOf(ecdsaDerToRaw(signature, curve.bytes)), bufOf(data));
+  }
+  // Matching what this tool signs: RSA and ECDSA on the WebCrypto curves.
+  throw new UnsupportedKeyError("unsupported signer key type");
 }
 
 function decodePdfText(bytes) {

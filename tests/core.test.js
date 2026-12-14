@@ -2950,6 +2950,30 @@ test("AES-256 (revision 6) encrypt/decrypt is a lossless round trip", async () =
   assert.deepEqual(await decodedStreamFingerprint(viaOwner.bytes), before);
 });
 
+test("R5/R6 passwords are SASLprep-normalised (RFC 4013), matching Acrobat", async () => {
+  // The RFC 4013 section 3 examples, verbatim.
+  assert.equal(pdfCrypto.saslprep("I\u00ADX"), "IX");      // soft hyphen mapped to nothing
+  assert.equal(pdfCrypto.saslprep("user"), "user");          // no transformation
+  assert.equal(pdfCrypto.saslprep("USER"), "USER");          // case preserved
+  assert.equal(pdfCrypto.saslprep("\u00AA"), "a");         // NFKC of U+00AA
+  assert.equal(pdfCrypto.saslprep("\u2168"), "IX");        // NFKC of ROMAN NUMERAL NINE
+  assert.throws(() => pdfCrypto.saslprep("\u0007"));         // prohibited control character
+  assert.throws(() => pdfCrypto.saslprep("\u06271"));      // bidi violation (RTL then digit)
+  assert.equal(pdfCrypto.saslprep("\u00A0"), " ");         // non-ASCII space becomes space
+  assert.equal(pdfCrypto.saslprep("\u05D0\u05D1"), "\u05D0\u05D1"); // all-RTL password is fine
+
+  // The practical interop case: a password typed with a decomposed accent
+  // (e + combining acute) opens a document encrypted with the composed form.
+  const original = await cryptoSamplePdf(1);
+  const composed = "Caf\u00E9";
+  const decomposed = "Cafe\u0301";
+  assert.notEqual(composed, decomposed);
+  const encrypted = await pdfCrypto.encryptPdf(original, { userPassword: composed, algorithm: "aes-256" });
+  const decrypted = await pdfCrypto.decryptPdf(encrypted.bytes, decomposed);
+  const reloaded = await window.PDFLib.PDFDocument.load(decrypted.bytes, { updateMetadata: false });
+  assert.equal(reloaded.getPageCount(), 1);
+});
+
 test("AES-128 (revision 4, AESV2) encrypt/decrypt is a lossless round trip", async () => {
   const original = await cryptoSamplePdf(2);
   const before = await decodedStreamFingerprint(original);
@@ -5239,6 +5263,31 @@ test("sign-pdf + verify-signature: real detached CMS signature round-trips and r
   assert.ok(sig.notBefore instanceof Date && sig.notAfter instanceof Date, "validity dates extracted");
   assert.ok(sig.signingTime instanceof Date, "signing time present");
   assert.match(sig.declaredSigningTime || "", /^D:\d{14}/, "signature dictionary /M date present");
+});
+
+test("sign-pdf + verify-signature: ECDSA keys sign and verify on every WebCrypto curve", async () => {
+  for (const namedCurve of ["P-256", "P-384", "P-521"]) {
+    const keyPair = await signEngine.generateKey({ name: "ECDSA", namedCurve }, true, ["sign", "verify"]);
+    const cert = await makeSelfSignedCert(`EC Signer ${namedCurve}`, `EC Signer ${namedCurve}`, keyPair, keyPair.privateKey);
+    const p12 = await makePkcs12(keyPair.privateKey, [cert], "ec-pw");
+    const pdf = await buildSamplePdf(false);
+
+    const signed = await signPdf(pdf, { p12, password: "ec-pw" });
+    assert.equal(signed.keyType, "EC", `${namedCurve}: key recognised as EC`);
+
+    const report = await verifyPdfSignatures(signed.bytes);
+    assert.equal(report.count, 1, `${namedCurve}: one signature present`);
+    const sig = report.signatures[0];
+    assert.equal(sig.signatureValid, true, `${namedCurve}: ECDSA signature verifies`);
+    assert.equal(sig.integrity, true, `${namedCurve}: document digest matches`);
+    assert.equal(sig.verdict, "valid", `${namedCurve}: verdict is valid`);
+
+    // Tampering is still caught on the EC path.
+    const tampered = Uint8Array.from(signed.bytes);
+    tampered[200] ^= 0xff;
+    const tamperedReport = await verifyPdfSignatures(tampered);
+    assert.notEqual(tamperedReport.signatures[0].verdict, "valid", `${namedCurve}: tamper detected`);
+  }
 });
 
 test("sign-pdf: ByteRange covers the whole file except the /Contents hex string", async () => {

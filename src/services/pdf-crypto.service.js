@@ -429,10 +429,51 @@ function authenticateLegacy(password, params) {
   return null;
 }
 
-// Revision 5/6 passwords are UTF-8 (SASLprep in the spec; we do not normalise,
-// which only matters for passwords containing exotic Unicode) capped at 127 bytes.
+// SASLprep (RFC 4013) for revision 5/6 passwords, so the bytes we hash match
+// what Acrobat hashes for the same typed password.
+//
+// RFC 3454 tables, spelled out by range. The one deliberate deviation: we do
+// not reject unassigned code points (table A.1), because that needs the full
+// Unicode character database. An unassigned code point passes through NFKC
+// unchanged on every implementation, so interop is unaffected.
+const SASLPREP_SPACES = /[\u00A0\u1680\u2000-\u200B\u202F\u205F\u3000]/g; // C.1.2
+const SASLPREP_NOTHING = /[\u00AD\u034F\u1806\u180B-\u180D\u200B-\u200D\u2060\uFE00-\uFE0F\uFEFF]/g; // B.1
+const SASLPREP_PROHIBITED = new RegExp(
+  "[" +
+    "\u0000-\u001F\u007F" +                      // C.2.1 ASCII control
+    "\u0080-\u009F\u06DD\u070F\u180E\u200C\u200D\u2028\u2029\u2060-\u2063\u206A-\u206F\uFEFF\uFFF9-\uFFFC" + // C.2.2 non-ASCII control
+    "\uE000-\uF8FF" +                             // C.3 private use (BMP)
+    "\uFDD0-\uFDEF\uFFFE\uFFFF" +               // C.4 non-characters (BMP)
+    "\uD800-\uDFFF" +                             // C.5 surrogates (unpaired after NFKC)
+    "\uFFFD" +                                     // C.6 inappropriate for plain text
+    "\u2FF0-\u2FFB" +                             // C.7 ideographic description
+    "\u0340\u0341\u200E\u200F\u202A-\u202E" + // C.8 change-display and deprecated
+  "]"
+);
+const SASLPREP_PROHIBITED_ASTRAL = /[\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]|\p{Noncharacter_Code_Point}/u; // C.2.2 music, C.9 tags, C.3/C.4 astral
+const SASLPREP_RANDAL = /[\u05BE\u05C0\u05C3\u05D0-\u05EA\u05F0-\u05F4\u061B\u061F\u0621-\u063A\u0640-\u064A\u066D-\u066F\u0671-\u06D5\u06DD\u06E5\u06E6\u06FA-\u06FE\u0700-\u070D\u0710\u0712-\u072C\u0780-\u07A5\u07B1\u200F\uFB1D\uFB1F-\uFB28\uFB2A-\uFB36\uFB38-\uFB3C\uFB3E\uFB40\uFB41\uFB43\uFB44\uFB46-\uFBB1\uFBD3-\uFD3D\uFD50-\uFD8F\uFD92-\uFDC7\uFDF0-\uFDFC\uFE70-\uFE74\uFE76-\uFEFC]/; // D.1
+const SASLPREP_LCAT = /[A-Za-z\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u0220\u0222-\u0233\u0250-\u02AD\u0386\u0388-\u0481\u048A-\u0556\u0561-\u0587\u0903-\u0939\u3041-\u3094\u30A1-\u30FA\u4E00-\u9FA5\uAC00-\uD7A3]/; // D.2 (common ranges)
+
+export function saslprep(input) {
+  const mapped = String(input ?? "").replace(SASLPREP_SPACES, " ").replace(SASLPREP_NOTHING, "");
+  const normalized = mapped.normalize("NFKC");
+  if (SASLPREP_PROHIBITED.test(normalized) || SASLPREP_PROHIBITED_ASTRAL.test(normalized)) {
+    throw new Error("This password contains a control or special character that the PDF standard does not allow. Remove it and try again.");
+  }
+  if (SASLPREP_RANDAL.test(normalized)) {
+    const first = normalized[0];
+    const last = normalized[normalized.length - 1];
+    if (SASLPREP_LCAT.test(normalized) || !SASLPREP_RANDAL.test(first) || !SASLPREP_RANDAL.test(last)) {
+      throw new Error("This password mixes right-to-left and left-to-right text in a way the PDF standard does not allow. Use one direction.");
+    }
+  }
+  return normalized;
+}
+
+// Revision 5/6 passwords are SASLprep-normalised UTF-8 capped at 127 bytes
+// (ISO 32000-2 Algorithm 2.A), so what we hash matches other readers.
 function unicodePassword(password) {
-  const bytes = new TextEncoder().encode(String(password ?? ""));
+  const bytes = new TextEncoder().encode(saslprep(password));
   return bytes.length > 127 ? bytes.subarray(0, 127) : bytes;
 }
 
