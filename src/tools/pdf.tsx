@@ -12,7 +12,7 @@ import { addPdfPageNumbers, addSignatureImageToPdf, addTextToPdf, deletePdfPages
 import { compressPdf as rasterCompressPdf, extractPdfText, flattenPdf, invertPdf, pdfToImages, pdfToZip, rasterRebuild } from "../services/pdf-render.service.js";
 import { applyTextEdits, mapPdfFontToStandard, standardFontKey, textItemToPageRect } from "../services/pdf-textedit.service.js";
 import { parseParagraphs, detectColumnLayout, flowBlocks, rebuildReflowedPdf } from "../services/pdf-reflow.service.js";
-import { applyAnnotations, screenToPagePoint, pagePointToScreen, HIGHLIGHT_PALETTE, MAX_ANNOTATIONS_PER_PAGE } from "../services/annotate.service.js";
+import { applyAnnotations, applyAnnotationsEditable, screenToPagePoint, pagePointToScreen, HIGHLIGHT_PALETTE, MAX_ANNOTATIONS_PER_PAGE } from "../services/annotate.service.js";
 import { archivalPrepPdf, assertPdfDecryptable, checkPdfACompliance, comparePdfText, comparePdfReportText, estimateSkewAngle } from "../services/pdf-review.service.js";
 import { addHeadersFooters, createPdf, cropResizePdf, fillPdfForm, organizePdfPages, readPdfFormFields, redactPdf, repairPdf } from "../services/pdf-edit.service.js";
 import { BATES_POSITION_IDS, NUP_COUNTS, batesNumberPdf, blankPagesFromCoverage, pagesAfterRemovingBlanks, removePdfImages, createFormPdf, imposePdf, parseOutlineInput, parseSplitPages, readOutline, setOutline, smartSplitPdf, splitPdfBySize } from "../services/pdf-advanced.service.js";
@@ -1316,6 +1316,7 @@ function AnnotatePdfTool({ tool }: { tool: Tool }) {
   const [fontSize, setFontSize] = useState("14");
   const [noteText, setNoteText] = useState("Review note");
   const [calloutLeader, setCalloutLeader] = useState(false);
+  const [exportMode, setExportMode] = useState("flatten");
   const [status, setStatus] = useState(initialStatus);
   const [histTick, setHistTick] = useState(0);
 
@@ -1833,19 +1834,31 @@ function AnnotatePdfTool({ tool }: { tool: Tool }) {
         </div>
       )}
 
+      <Select
+        label="Export as"
+        value={exportMode}
+        onChange={setExportMode}
+        options={["flatten", "editable"]}
+        labels={["Flattened (drawn into the page, tamper-proof)", "Editable annotations (movable in other readers)"]}
+      />
+
       <PrimaryButton label="Export annotated PDF" disabled={totalAnnos === 0} onClick={() => runSafely(setStatus, async () => {
         if (!bytesRef.current) throw new Error("Load a PDF first.");
         if (totalAnnos === 0) throw new Error("Add at least one annotation before exporting.");
         const map: AnnStore = {};
         for (const [page, list] of Object.entries(annos)) if (list.length) map[Number(page)] = list;
-        const out = await applyAnnotations(bytesRef.current, map, undefined, {
-          onProgress: (done: number, total: number) => setStatus({ tone: "idle", message: `Burning annotations — page ${done} of ${total}…`, progress: { value: done, total, label: "Flattening…" } }),
+        const editable = exportMode === "editable";
+        const apply = editable ? applyAnnotationsEditable : applyAnnotations;
+        const out = await apply(bytesRef.current, map, undefined, {
+          onProgress: (done: number, total: number) => setStatus({ tone: "idle", message: `${editable ? "Writing annotations" : "Burning annotations"} — page ${done} of ${total}…`, progress: { value: done, total, label: editable ? "Writing…" : "Flattening…" } }),
         });
         downloadBytes(out, withExtension(`${safeFilename(fileName)}-annotated`, "pdf"), "application/pdf");
-        return `Exported ${totalAnnos} annotation${totalAnnos === 1 ? "" : "s"} across ${pagesWithAnnos} page${pagesWithAnnos === 1 ? "" : "s"}. The markup is now flattened into ${fileName}.`;
+        return `Exported ${totalAnnos} annotation${totalAnnos === 1 ? "" : "s"} across ${pagesWithAnnos} page${pagesWithAnnos === 1 ? "" : "s"}${editable ? ` as editable annotation objects in ${fileName}.` : `. The markup is now flattened into ${fileName}.`}`;
       })} />
 
-      <ResultConsequenceNote>Marks are drawn into the page, so every reader shows them the same way — but they cannot be edited afterwards. Keep your original if you might need to change them.</ResultConsequenceNote>
+      <ResultConsequenceNote>{exportMode === "editable"
+        ? "Marks are saved as real PDF annotations: other readers can select, move, edit, or delete them, and note text can be any language. Their exact look is drawn by each reader, so minor differences between viewers are possible."
+        : "Marks are drawn into the page, so every reader shows them the same way — but they cannot be edited afterwards. Keep your original if you might need to change them."}</ResultConsequenceNote>
     </ToolForm>
   );
 }

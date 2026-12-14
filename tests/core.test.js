@@ -5030,6 +5030,51 @@ test("applyAnnotations draws shapes, arrows, ink and a sticky callout without er
   assert.ok(ops.includes(hexOf("Please review this")), "callout text drawn");
 });
 
+test("applyAnnotationsEditable writes real /Annot objects that another reader can edit", async () => {
+  const svc = await import("../src/services/annotate.service.js");
+  const src = await buildBlankPdf(2);
+  const out = await svc.applyAnnotationsEditable(src, {
+    1: [
+      { type: "highlight", x: 50, y: 700, w: 200, h: 18, color: "#facc15" },
+      { type: "ink", points: [{ x: 10, y: 10 }, { x: 40, y: 60 }, { x: 90, y: 30 }], color: "#2563eb", width: 2 },
+      { type: "arrow", x1: 40, y1: 300, x2: 240, y2: 360, color: "#2563eb", width: 2 },
+      { type: "note", x: 50, y: 400, text: "日本語のメモ", size: 14 }, // Unicode allowed here
+    ],
+    2: [{ type: "callout", x: 40, y: 400, w: 180, h: 70, text: "Second page callout", tx: 10, ty: 350 }],
+  }, [{ width: 612, height: 792 }, { width: 612, height: 792 }]);
+
+  const { PDFDocument, PDFName, PDFArray, PDFDict, PDFHexString } = window.PDFLib;
+  const doc = await PDFDocument.load(out, { updateMetadata: false });
+  const [p1, p2] = doc.getPages();
+
+  const annotsOf = (page) => {
+    const arr = page.node.lookup(PDFName.of("Annots"));
+    assert.ok(arr instanceof PDFArray, "page has an /Annots array");
+    const dicts = [];
+    for (let i = 0; i < arr.size(); i++) dicts.push(page.node.context.lookup(arr.get(i), PDFDict));
+    return dicts;
+  };
+  const subtypesOf = (dicts) => dicts.map((d) => d.get(PDFName.of("Subtype"))?.encodedName);
+
+  const first = annotsOf(p1);
+  assert.deepEqual(subtypesOf(first).sort(), ["/Highlight", "/Ink", "/Line", "/Text"]);
+  // These are annotation OBJECTS, not page content: nothing was drawn onto
+  // the blank page, so it still has no content stream of its own.
+  assert.equal(p1.node.lookup(PDFName.of("Contents")), undefined, "nothing was burned into the page content");
+
+  // The arrow is a /Line with an open-arrow ending; the note text round-trips as Unicode.
+  const line = first.find((d) => d.get(PDFName.of("Subtype"))?.encodedName === "/Line");
+  assert.ok(String(line.get(PDFName.of("LE"))).includes("OpenArrow"), "arrow line ending present");
+  const note = first.find((d) => d.get(PDFName.of("Subtype"))?.encodedName === "/Text");
+  const contents = note.get(PDFName.of("Contents"));
+  assert.ok(contents instanceof PDFHexString, "note contents stored as a UTF-16 hex string");
+  assert.equal(contents.decodeText(), "日本語のメモ", "Unicode note text round-trips");
+
+  const second = annotsOf(p2);
+  assert.deepEqual(subtypesOf(second), ["/FreeText"]);
+  assert.equal(String(second[0].get(PDFName.of("IT"))), "/FreeTextCallout");
+});
+
 test("the signature report carries its own caveats and cannot be forged by a signer", async () => {
   const { buildSignatureReportText } = await import("../src/services/pdf-sign.service.js");
 
