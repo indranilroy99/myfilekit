@@ -552,10 +552,11 @@ function editableAnnotDict(context, lib, ann, dateString) {
       for (const p of ann.points) flat.push(p.x, p.y);
       const xs = ann.points.map((p) => p.x);
       const ys = ann.points.map((p) => p.y);
+      const pad = (ann.width || 1) / 2;
       return context.obj({
         ...base,
         Subtype: "Ink",
-        Rect: [Math.min(...xs, 0), Math.min(...ys, 0), Math.max(...xs, 1), Math.max(...ys, 1)],
+        Rect: [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad],
         InkList: [flat],
         BS: { W: ann.width },
       });
@@ -577,6 +578,15 @@ function editableAnnotDict(context, lib, ann, dateString) {
         Contents: PDFHexString.fromText(ann.text || ""),
         DA: PDFString.of(`/Helv ${ann.size} Tf ${c.r.toFixed(3)} ${c.g.toFixed(3)} ${c.b.toFixed(3)} rg`),
       };
+      // On FreeText, /C is the BACKGROUND colour (text colour lives in /DA).
+      // Inheriting the base /C (the text colour) painted a dark box behind
+      // dark text in Apple Preview.
+      if (ann.fill) {
+        const f = hexToRgbUnit(ann.fill);
+        dict.C = [f.r, f.g, f.b];
+      } else {
+        delete dict.C;
+      }
       if (ann.target) {
         dict.IT = "FreeTextCallout";
         dict.CL = [ann.target.x, ann.target.y, ann.x, ann.y + ann.h / 2];

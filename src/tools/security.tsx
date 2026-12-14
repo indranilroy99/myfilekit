@@ -1049,7 +1049,7 @@ function VerifySignatureTool({ tool }: { tool: Tool }) {
         return "Report ready to save.";
       })} />
     )}
-    <ResultConsequenceNote>This is an offline check. It proves the signature maths and the signer certificate's self-consistency only. It does <strong>not</strong> validate a trust chain to a trusted root (no certificate-authority store is bundled) and does <strong>not</strong> check revocation (no OCSP/CRL lookup — that would require network access, which this tool never uses). "Valid" here means the cryptography holds and the document is unchanged, not that the signer's identity has been vouched for by a CA.</ResultConsequenceNote>
+    <ResultConsequenceNote>This is an offline check. It proves the signature maths and the document's integrity, and the Trust chain row says whether the signer's certificate chains to a root in the bundled Mozilla root store — offline, so it does <strong>not</strong> check revocation (no OCSP/CRL lookup — that would require network access, which this tool never uses). "Valid" here means the cryptography holds and the document is unchanged; "chains to a trusted root" still is not a revocation-checked identity guarantee.</ResultConsequenceNote>
   </ToolForm>;
 }
 

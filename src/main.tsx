@@ -21,6 +21,16 @@ window.addEventListener("unhandledrejection", (event) => {
   console.error("MyFileKit unhandled rejection", event.reason);
 });
 
+// The skip link is static HTML in index.html; its handler must live here
+// because the script-src 'self' CSP blocks inline event handlers.
+document.querySelector(".skip-link")?.addEventListener("click", () => {
+  const main = document.getElementById("app-main");
+  if (main) {
+    main.focus();
+    main.scrollIntoView();
+  }
+});
+
 createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ErrorBoundary>

@@ -1,4 +1,4 @@
-import { fontForText } from "./fonts.service.js";
+import { splitFontRuns, fontsForRuns } from "./fonts.service.js";
 
 export function getPdfLib() {
   if (!window.PDFLib) throw new Error("PDF engine failed to load.");
@@ -54,17 +54,17 @@ export async function rotatePdfPages(file, pageIndexes, degrees) {
 export async function addTextToPdf(file, text, options = {}) {
   const { StandardFonts, rgb } = getPdfLib();
   const pdf = await loadPdf(file);
-  const font = await fontForText(pdf, text, await pdf.embedFont(StandardFonts.HelveticaBold));
   const pages = pdf.getPages();
   const pageIndex = pageNumber(options.page ?? 1, pages.length) - 1;
   const page = pages[pageIndex];
   const label = String(text || "").trim();
   if (!label) throw new Error("Enter text to add.");
-  drawPdfText(page, label, {
+  const runs = splitFontRuns(label);
+  const fonts = await fontsForRuns(pdf, runs, await pdf.embedFont(StandardFonts.HelveticaBold));
+  drawPdfRuns(page, runs, fonts, {
     x: finiteNumber(options.x ?? 72, "X coordinate"),
     y: finiteNumber(options.y ?? 720, "Y coordinate"),
     size: positiveNumber(options.size ?? 18, "Text size"),
-    font,
     color: rgb(0.05, 0.09, 0.16),
   });
   return pdf.save();
@@ -115,19 +115,19 @@ export async function addPdfPageNumbers(file, options = {}) {
 export async function watermarkPdf(file, text, options = {}) {
   const { StandardFonts, rgb, degrees: pdfDegrees } = getPdfLib();
   const pdf = await loadPdf(file);
-  const font = await fontForText(pdf, text, await pdf.embedFont(StandardFonts.HelveticaBold));
   const label = String(text || "Watermark").trim();
   if (!label) throw new Error("Enter watermark text.");
+  const runs = splitFontRuns(label);
+  const fonts = await fontsForRuns(pdf, runs, await pdf.embedFont(StandardFonts.HelveticaBold));
   const size = positiveNumber(options.size ?? 48, "Watermark size");
   const opacity = clamp(finiteNumber(options.opacity ?? 0.18, "Opacity"), 0.05, 0.6);
   const rotation = finiteNumber(options.rotation ?? -32, "Rotation");
   pdf.getPages().forEach((page) => {
     const { width, height } = page.getSize();
-    drawPdfText(page, label, {
+    drawPdfRuns(page, runs, fonts, {
       x: width * 0.18,
       y: height * 0.48,
       size,
-      font,
       color: rgb(0.1, 0.16, 0.28),
       opacity,
       rotate: pdfDegrees(rotation),
@@ -201,7 +201,6 @@ function removeEntry(pdf, dict, key) {
 export async function textToPdf(text) {
   const { PDFDocument, StandardFonts, rgb } = getPdfLib();
   const pdf = await PDFDocument.create();
-  const font = await fontForText(pdf, text, await pdf.embedFont(StandardFonts.Helvetica));
   const pageWidth = 612;
   const pageHeight = 792;
   const margin = 54;
@@ -213,14 +212,16 @@ export async function textToPdf(text) {
 
   const value = String(text || "");
   if (!value.trim()) throw new Error("Enter text to create a PDF.");
-  value.split(/\r?\n/).forEach((paragraph) => {
-    const lines = wrapText(paragraph || " ", maxWidth, font, fontSize);
-    lines.forEach((line) => {
+  const paragraphs = value.split(/\r?\n/).map((paragraph) => splitFontRuns(paragraph || " "));
+  const fonts = await fontsForRuns(pdf, paragraphs.flat(), await pdf.embedFont(StandardFonts.Helvetica));
+  paragraphs.forEach((runs) => {
+    const lines = wrapRuns(runs, maxWidth, fonts, fontSize);
+    lines.forEach((lineRuns) => {
       if (y < margin) {
         page = pdf.addPage([pageWidth, pageHeight]);
         y = pageHeight - margin;
       }
-      drawPdfText(page, line, { x: margin, y, size: fontSize, font, color: rgb(0.05, 0.05, 0.05) });
+      drawPdfRuns(page, lineRuns, fonts, { x: margin, y, size: fontSize, color: rgb(0.05, 0.05, 0.05) });
       y -= lineHeight;
     });
   });
@@ -311,36 +312,82 @@ async function canvasJpegBytes(file) {
 // Wraps on measured text width, not character count: 86 wide glyphs ("WWW...")
 // are far wider than 86 narrow ones, so counting characters clipped uppercase
 // text off the right edge of the page.
-function wrapText(text, maxWidth, font, size) {
-  const measure = (value) => measurePdfText(font, value, size);
-  const words = String(text).split(/\s+/);
+function wrapRuns(runs, maxWidth, fonts, size) {
+  const measure = (kind, value) => measurePdfText(fonts.get(kind), value, size);
+  // Word/space tokens that remember which font they draw with.
+  const tokens = [];
+  runs.forEach((run) => {
+    run.text.split(/(\s+)/).forEach((piece) => {
+      if (piece) tokens.push({ kind: run.kind, text: piece, space: /^\s+$/.test(piece) });
+    });
+  });
   const lines = [];
-  let line = "";
-  words.forEach((word) => {
-    let token = word;
+  let line = [];
+  let lineWidth = 0;
+  // Adjacent same-font tokens merge back into one run, so a line draws as a
+  // few text-showing operations and extracts as normally spaced text — not as
+  // one operation per word.
+  const mergeLine = (parts) => {
+    const merged = [];
+    parts.forEach((part) => {
+      const last = merged[merged.length - 1];
+      if (last && last.kind === part.kind) last.text += part.text;
+      else merged.push({ kind: part.kind, text: part.text });
+    });
+    return merged;
+  };
+  const pushLine = () => {
+    while (line.length && /^\s+$/.test(line[line.length - 1].text)) line.pop();
+    if (line.length) lines.push(mergeLine(line));
+    line = [];
+    lineWidth = 0;
+  };
+  tokens.forEach((token) => {
+    if (token.space) {
+      if (!line.length) return; // no leading spaces on a wrapped line
+      line.push({ kind: token.kind, text: token.text });
+      lineWidth += measure(token.kind, token.text);
+      return;
+    }
+    let text = token.text;
+    let width = measure(token.kind, text);
+    if (line.length && lineWidth + width > maxWidth) pushLine();
     // An unbroken token wider than the page is split into measured chunks. No
     // character is ever dropped: every chunk is pushed before the tail moves on.
-    while (measure(token) > maxWidth) {
-      const cut = fittingPrefixLength(token, maxWidth, measure);
-      if (cut >= token.length) break;
-      if (line) {
-        lines.push(line);
-        line = "";
-      }
-      lines.push(token.slice(0, cut));
-      token = token.slice(cut);
+    while (width > maxWidth) {
+      const cut = fittingPrefixLength(text, maxWidth, (value) => measure(token.kind, value));
+      if (cut >= text.length) break;
+      lines.push([{ kind: token.kind, text: text.slice(0, cut) }]);
+      text = text.slice(cut);
+      width = measure(token.kind, text);
     }
-    if (!token) return;
-    const candidate = (line + " " + token).trim();
-    if (measure(candidate) > maxWidth) {
-      lines.push(line);
-      line = token;
-    } else {
-      line = candidate;
-    }
+    line.push({ kind: token.kind, text });
+    lineWidth += width;
   });
-  lines.push(line);
+  pushLine();
+  if (!lines.length) lines.push([]); // an empty paragraph still takes a blank line
   return lines;
+}
+
+/**
+ * Draw same-font runs (from splitFontRuns) one after another, advancing along
+ * the (possibly rotated) baseline, each run with its own font from `fonts`.
+ */
+function drawPdfRuns(page, runs, fonts, options) {
+  const { x, y, size, color, opacity, rotate } = options;
+  const radians = rotate ? (rotate.angle * Math.PI) / 180 : 0;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  let cx = x;
+  let cy = y;
+  runs.forEach((run) => {
+    if (!run.text) return;
+    const font = fonts.get(run.kind);
+    drawPdfText(page, run.text, { x: cx, y: cy, size, font, color, opacity, rotate });
+    const width = measurePdfText(font, run.text, size);
+    cx += width * cos;
+    cy += width * sin;
+  });
 }
 
 // Longest prefix (at least one character) that still fits maxWidth. Binary

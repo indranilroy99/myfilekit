@@ -32,8 +32,8 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 </head>
 <body>
-  <button class="skip-link" type="button"
-    onclick="var m=document.getElementById('app-main'); if(m){m.focus();m.scrollIntoView();}">Skip to content</button>
+  <!-- Click handler lives in main.tsx (CSP forbids inline handlers). -->
+  <button class="skip-link" type="button">Skip to content</button>
   <div id="root"></div>
   <script vite-ignore defer src="/assets/vendor/pdf-lib.min.js" integrity="sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI"></script>
   <script vite-ignore defer src="/assets/vendor/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H"></script>

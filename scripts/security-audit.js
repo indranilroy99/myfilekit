@@ -41,7 +41,10 @@ const requiredLocalAssets = {
   // extended / Cyrillic / Greek, Simplified-Chinese CJK, and monochrome emoji.
   // Loaded lazily and subset into outputs by fonts.service.js; never a CDN.
   "assets/vendor/fonts/NotoSans-Regular.ttf": "478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823",
-  "assets/vendor/fonts/NotoSansSC-Regular.otf": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+  // The SC font is the TrueType (glyf) build — google/fonts NotoSansSC[wght].ttf
+  // instanced to wght=400 with fontTools — because fontkit's CFF subsetter
+  // produced corrupt font programs from the OTF build.
+  "assets/vendor/fonts/NotoSansSC-Regular.ttf": "f057a45c5933475a1ddd0f7a04f2bbc74112a039e92003010d3dd96a82c6b3d9",
   "assets/vendor/fonts/NotoEmoji-Regular.ttf": "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551",
   // The Mozilla root store as shipped with Node.js (tls.rootCertificates),
   // vendored so Verify Signature can check a trust chain offline. Regenerate

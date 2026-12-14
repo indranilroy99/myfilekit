@@ -699,19 +699,75 @@ test("PDF text tools embed a Unicode font for CJK and emoji instead of refusing"
   assert.equal(unicodeFontFor("done ✅"), "emoji");
   assert.equal(unicodeFontFor("中文 ✅"), "cjk"); // CJK wins a mixed string
 
-  // Text to PDF with CJK now produces a real page with an embedded subset.
+  // Text to PDF with CJK now produces a real page with an embedded TrueType
+  // subset. Everything interesting (the /FontFile2 key, the font program) is
+  // Flate-compressed, so inflate each stream and look for the sfnt table
+  // directory ("glyf" + "hmtx") — it must be a glyf-flavor subset: that is the
+  // fix for the CFF subsetter corrupting output in native viewers.
+  const { inflateSync } = await import("node:zlib");
+  const embedsTrueType = (bytes) => {
+    const buf = Buffer.from(bytes);
+    const str = buf.toString("latin1");
+    const streamRe = /stream\r?\n/g;
+    let m;
+    while ((m = streamRe.exec(str))) {
+      const start = m.index + m[0].length;
+      const end = str.indexOf("endstream", start);
+      if (end < 0) continue;
+      try {
+        const inflated = inflateSync(buf.subarray(start, end)).toString("latin1");
+        if (inflated.includes("glyf") && inflated.includes("hmtx")) return true;
+      } catch {
+        // not a Flate stream — skip
+      }
+    }
+    return false;
+  };
   const out = await textToPdf("你好，世界 — MyFileKit 本地优先");
   const doc = await window.PDFLib.PDFDocument.load(out);
   assert.equal(doc.getPageCount(), 1);
   const baseline = await textToPdf("hello");
-  assert.ok(out.byteLength > baseline.byteLength + 10_000, "a CJK font subset is embedded in the output");
+  assert.ok(!embedsTrueType(baseline), "pure Latin output stays on standard fonts");
+  assert.ok(embedsTrueType(out), "a CJK font subset is embedded in the output");
+  assert.ok(out.byteLength > baseline.byteLength + 1_500, "the embedded subset carries glyph outlines");
 
   // Watermark and Add Text take the same path.
   const latinPdf = new File([baseline], "p.pdf", { type: "application/pdf" });
   const marked = await watermarkPdf(latinPdf, "秘密");
-  assert.ok(marked.byteLength > baseline.byteLength + 10_000, "CJK watermark embeds its font");
+  assert.ok(embedsTrueType(marked), "CJK watermark embeds its font");
   const emojiPdf = await addTextToPdf(new File([baseline], "q.pdf", { type: "application/pdf" }), "Approved ✅", { x: 60, y: 700, size: 24 });
-  assert.ok(emojiPdf.byteLength > baseline.byteLength + 1_000, "emoji text embeds the emoji font");
+  assert.ok(embedsTrueType(emojiPdf), "emoji text embeds the emoji font");
+});
+
+test("mixed-script strings split into per-font runs so emoji next to Latin is not tofu", async () => {
+  const { splitFontRuns } = await import("../src/services/fonts.service.js");
+  // Latin stays on the standard font while the emoji draws from Noto Emoji —
+  // one font per whole string drew "Emoji: " with the emoji font, which has
+  // no Latin glyphs, so the prefix rendered as boxes.
+  assert.deepEqual(splitFontRuns("Emoji: \u{1f642}\u{1f680} done"), [
+    { kind: null, text: "Emoji: " },
+    { kind: "emoji", text: "\u{1f642}\u{1f680}" },
+    { kind: null, text: " done" },
+  ]);
+  assert.deepEqual(splitFontRuns("你好 world"), [
+    { kind: "cjk", text: "你好" },
+    { kind: null, text: " world" },
+  ]);
+  // ZWJ sequences and variation selectors stay inside the emoji run.
+  assert.deepEqual(splitFontRuns("a \u{1f469}\u200d\u{1f4bb} b"), [
+    { kind: null, text: "a " },
+    { kind: "emoji", text: "\u{1f469}\u200d\u{1f4bb}" },
+    { kind: null, text: " b" },
+  ]);
+  // A base-script run with any non-WinAnsi character routes whole to the sans
+  // fallback — Noto Sans has the Latin glyphs too, so no split is needed.
+  assert.deepEqual(splitFontRuns("Ω ok"), [{ kind: "sans", text: "Ω ok" }]);
+
+  // End to end: a mixed emoji+Latin document renders without throwing, and
+  // the Latin runs stay standard-font text operations next to the emoji run.
+  const out = await textToPdf("Emoji: \u{1f642}\u{1f680} shipped");
+  const drawn = (await drawnPdfTextLines(out)).join("|");
+  assert.ok(drawn.includes("Emoji: ") && drawn.includes(" shipped"), "Latin runs draw as real text alongside the emoji run");
 });
 
 // --- Phase 2: pdf-edit.service.js -----------------------------------------
@@ -5103,7 +5159,7 @@ test("applyAnnotationsEditable writes real /Annot objects that another reader ca
       { type: "arrow", x1: 40, y1: 300, x2: 240, y2: 360, color: "#2563eb", width: 2 },
       { type: "note", x: 50, y: 400, text: "日本語のメモ", size: 14 }, // Unicode allowed here
     ],
-    2: [{ type: "callout", x: 40, y: 400, w: 180, h: 70, text: "Second page callout", tx: 10, ty: 350 }],
+    2: [{ type: "callout", x: 40, y: 400, w: 180, h: 70, text: "Second page callout", tx: 10, ty: 350, color: "#111827", fill: "#fef9c3" }],
   }, [{ width: 612, height: 792 }, { width: 612, height: 792 }]);
 
   const { PDFDocument, PDFName, PDFArray, PDFDict, PDFHexString } = window.PDFLib;
@@ -5133,9 +5189,21 @@ test("applyAnnotationsEditable writes real /Annot objects that another reader ca
   assert.ok(contents instanceof PDFHexString, "note contents stored as a UTF-16 hex string");
   assert.equal(contents.decodeText(), "日本語のメモ", "Unicode note text round-trips");
 
+  // The ink rect bounds the stroke (plus half the stroke width), not the page
+  // origin — Math.min(...xs, 0) used to drag the corner to 0,0, giving other
+  // readers a selection rect the size of the page.
+  const ink = first.find((d) => d.get(PDFName.of("Subtype"))?.encodedName === "/Ink");
+  const inkRect = String(ink.get(PDFName.of("Rect"))).match(/-?[\d.]+/g).map(Number);
+  assert.deepEqual(inkRect, [9, 9, 91, 61], "ink rect hugs the stroke");
+
   const second = annotsOf(p2);
   assert.deepEqual(subtypesOf(second), ["/FreeText"]);
   assert.equal(String(second[0].get(PDFName.of("IT"))), "/FreeTextCallout");
+  // On FreeText, /C is the BACKGROUND colour. It must carry the sticky-note
+  // fill, not the text colour — the text colour painted a near-black box
+  // behind dark text in Apple Preview.
+  const calloutC = String(second[0].get(PDFName.of("C"))).match(/-?[\d.]+/g).map(Number);
+  assert.ok(calloutC[0] > 0.9 && calloutC[1] > 0.9 && calloutC[2] > 0.7, "callout background is the pale fill, not the text colour");
 });
 
 test("the signature report carries its own caveats and cannot be forged by a signer", async () => {

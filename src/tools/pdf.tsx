@@ -1535,7 +1535,8 @@ function AnnotatePdfTool({ tool }: { tool: Tool }) {
     return () => { ctxRef.current = null; };
   }, [pageDims]);
 
-  // Pointer handling: mouse / touch / stylus in one path. Bound once; live tool
+  // Pointer handling: mouse / touch / stylus in one path. Re-bound on pageDims
+  // because the overlay canvas only mounts after a page renders; live tool
   // settings and page context are read through refs.
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1712,7 +1713,7 @@ function AnnotatePdfTool({ tool }: { tool: Tool }) {
       canvas.removeEventListener("pointercancel", up);
       window.removeEventListener("pointerup", up);
     };
-  }, []);
+  }, [pageDims]);
 
   // Delete/Backspace removes the selected annotation while the tool is focused.
   useEffect(() => {
