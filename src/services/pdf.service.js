@@ -1,3 +1,5 @@
+import { fontForText } from "./fonts.service.js";
+
 export function getPdfLib() {
   if (!window.PDFLib) throw new Error("PDF engine failed to load.");
   return window.PDFLib;
@@ -52,7 +54,7 @@ export async function rotatePdfPages(file, pageIndexes, degrees) {
 export async function addTextToPdf(file, text, options = {}) {
   const { StandardFonts, rgb } = getPdfLib();
   const pdf = await loadPdf(file);
-  const font = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const font = await fontForText(pdf, text, await pdf.embedFont(StandardFonts.HelveticaBold));
   const pages = pdf.getPages();
   const pageIndex = pageNumber(options.page ?? 1, pages.length) - 1;
   const page = pages[pageIndex];
@@ -113,7 +115,7 @@ export async function addPdfPageNumbers(file, options = {}) {
 export async function watermarkPdf(file, text, options = {}) {
   const { StandardFonts, rgb, degrees: pdfDegrees } = getPdfLib();
   const pdf = await loadPdf(file);
-  const font = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const font = await fontForText(pdf, text, await pdf.embedFont(StandardFonts.HelveticaBold));
   const label = String(text || "Watermark").trim();
   if (!label) throw new Error("Enter watermark text.");
   const size = positiveNumber(options.size ?? 48, "Watermark size");
@@ -199,7 +201,7 @@ function removeEntry(pdf, dict, key) {
 export async function textToPdf(text) {
   const { PDFDocument, StandardFonts, rgb } = getPdfLib();
   const pdf = await PDFDocument.create();
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const font = await fontForText(pdf, text, await pdf.embedFont(StandardFonts.Helvetica));
   const pageWidth = 612;
   const pageHeight = 792;
   const margin = 54;

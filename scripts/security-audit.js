@@ -37,6 +37,12 @@ const requiredLocalAssets = {
   "assets/vendor/tesseract/lang/chi_sim.traineddata.gz": "b8a23f10c7de500891eb458a8adc9cc58ab7f242f08b7d149f5e9aea4ad5db7c",
   "assets/vendor/tesseract/lang/ara.traineddata.gz": "f4746c44b02342dd5b3d4f0198000f47d7c49f1a229e63e0f436c0592dcd9639",
   "assets/vendor/tesseract/lang/rus.traineddata.gz": "f51f5edc992249ff9b70a227b22f242dfa47b2b1bbc7ae0ea74908640c101f6a",
+  // Vendored Unicode fonts (SIL OFL 1.1) for PDF text beyond WinAnsi: Latin
+  // extended / Cyrillic / Greek, Simplified-Chinese CJK, and monochrome emoji.
+  // Loaded lazily and subset into outputs by fonts.service.js; never a CDN.
+  "assets/vendor/fonts/NotoSans-Regular.ttf": "478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823",
+  "assets/vendor/fonts/NotoSansSC-Regular.otf": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+  "assets/vendor/fonts/NotoEmoji-Regular.ttf": "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551",
 };
 let failed = false;
 

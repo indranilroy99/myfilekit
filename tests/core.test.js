@@ -688,10 +688,30 @@ test("jsonToCsv rejects arrays of primitives with a clear error", () => {
   assert.equal(jsonToCsv('[{"a":"1","b":"2"}]'), "a,b\n1,2");
 });
 
-test("PDF text tools raise a friendly error for non-Latin-1 input", async () => {
-  await assert.rejects(() => textToPdf("你好世界"), /Latin-1 characters only/);
-  const latinPdf = new File([await textToPdf("ok")], "p.pdf", { type: "application/pdf" });
-  await assert.rejects(() => watermarkPdf(latinPdf, "秘密"), /Latin-1 characters only/);
+test("PDF text tools embed a Unicode font for CJK and emoji instead of refusing", async () => {
+  const { unicodeFontFor } = await import("../src/services/fonts.service.js");
+  // Font routing: standard fonts whenever WinAnsi covers the text.
+  assert.equal(unicodeFontFor("plain ASCII"), null);
+  assert.equal(unicodeFontFor("Café — déjà vu €99"), null); // WinAnsi covers these
+  assert.equal(unicodeFontFor("Ω Привет"), "sans");
+  assert.equal(unicodeFontFor("你好"), "cjk");
+  assert.equal(unicodeFontFor("日本語 カタカナ"), "cjk");
+  assert.equal(unicodeFontFor("done ✅"), "emoji");
+  assert.equal(unicodeFontFor("中文 ✅"), "cjk"); // CJK wins a mixed string
+
+  // Text to PDF with CJK now produces a real page with an embedded subset.
+  const out = await textToPdf("你好，世界 — MyFileKit 本地优先");
+  const doc = await window.PDFLib.PDFDocument.load(out);
+  assert.equal(doc.getPageCount(), 1);
+  const baseline = await textToPdf("hello");
+  assert.ok(out.byteLength > baseline.byteLength + 10_000, "a CJK font subset is embedded in the output");
+
+  // Watermark and Add Text take the same path.
+  const latinPdf = new File([baseline], "p.pdf", { type: "application/pdf" });
+  const marked = await watermarkPdf(latinPdf, "秘密");
+  assert.ok(marked.byteLength > baseline.byteLength + 10_000, "CJK watermark embeds its font");
+  const emojiPdf = await addTextToPdf(new File([baseline], "q.pdf", { type: "application/pdf" }), "Approved ✅", { x: 60, y: 700, size: 24 });
+  assert.ok(emojiPdf.byteLength > baseline.byteLength + 1_000, "emoji text embeds the emoji font");
 });
 
 // --- Phase 2: pdf-edit.service.js -----------------------------------------
