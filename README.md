@@ -24,11 +24,11 @@
 </p>
 
 [![Version](https://img.shields.io/badge/version-4.2.0-2563eb)](./package.json)
-[![Tests](https://img.shields.io/badge/tests-275%20passing-16a34a)](./tests/core.test.js)
-[![Tools](https://img.shields.io/badge/tools-104%20local-2563eb)](./src/registry/tools.registry.js)
+[![Tests](https://img.shields.io/badge/tests-376%20passing-16a34a)](./tests/core.test.js)
+[![Tools](https://img.shields.io/badge/tools-107%20local-2563eb)](./src/registry/tools.registry.js)
 [![Security](https://img.shields.io/badge/npm%20audit-0%20known%20vulnerabilities-16a34a)](./SECURITY.md)
 
-MyFileKit is a local-first browser toolkit for common file workflows. It combines 104 working tools in one searchable interface and processes selected files in the browser wherever the underlying format allows it.
+MyFileKit is a local-first browser toolkit for common file workflows. It combines 107 working tools in one searchable interface and processes selected files in the browser wherever the underlying format allows it.
 
 ![MyFileKit demo: cloning the repo, npm install, starting the dev server, then searching for a tool, merging two PDFs locally with the result staying on the device, the Unlock PDF tool, and dark mode](docs/demo.gif)
 
@@ -42,11 +42,11 @@ MyFileKit is a local-first browser toolkit for common file workflows. It combine
 
 ## Available Tools
 
-104 tools across 8 categories. This table is checked against `src/registry/tools.registry.js`, which is the single source of truth for the dashboard.
+107 tools across 8 categories. This table is checked against `src/registry/tools.registry.js`, which is the single source of truth for the dashboard.
 
 | Category | Tools |
 | --- | --- |
-| PDF (50) | Merge PDF, Split / Extract PDF Pages, Delete PDF Pages, Rotate PDF Pages, Add Text to PDF, Edit PDF Text, Add Signature to PDF, Annotate PDF, Add PDF Page Numbers, Watermark PDF, PDF to Image, Compress PDF, PDF to ZIP, Flatten PDF, Invert PDF Colours, Images to PDF, Organize Pages, Crop & Resize PDF, Headers & Footers, Fill PDF Form, Redact PDF, Create PDF, HTML to PDF, Word to PDF, Excel to PDF, PowerPoint to PDF, eBook to PDF, PDF to Word, PDF to Excel, PDF to HTML, PDF to EPUB, OCR / Searchable PDF, PDF to Audio, Handwriting to PDF, Scan to PDF, Repair PDF, Extract Images & Attachments, Workflow Builder, Batch Processing, Batch Workflow, Smart Split PDF, Bates Numbering, N-up / Booklet, Bookmarks / Outline, Create PDF Form, Compare PDFs, Deskew / Straighten, PDF/A Archival Prep, Accessibility Check, Make Accessible (Auto-Tag) |
+| PDF (53) | Merge PDF, Split / Extract PDF Pages, Delete PDF Pages, Rotate PDF Pages, Add Text to PDF, Edit PDF Text, Add Signature to PDF, Annotate PDF, Add PDF Page Numbers, Watermark PDF, PDF to Image, Compress PDF, PDF to ZIP, Flatten PDF, Invert PDF Colours, Images to PDF, Organize Pages, Crop & Resize PDF, Headers & Footers, Fill PDF Form, Redact PDF, Create PDF, HTML to PDF, Word to PDF, Excel to PDF, PowerPoint to PDF, eBook to PDF, PDF to Word, PDF to Excel, PDF to HTML, PDF to EPUB, OCR / Searchable PDF, PDF to Audio, Handwriting to PDF, Scan to PDF, Repair PDF, Extract Images & Attachments, Workflow Builder, Batch Processing, Batch Workflow, Smart Split PDF, Bates Numbering, N-up / Booklet, Bookmarks / Outline, Create PDF Form, Compare PDFs, Deskew / Straighten, PDF/A Archival Prep, Accessibility Check, Make Accessible (Auto-Tag), Remove Blank Pages, Remove Images, Reflow Editor |
 | Image (10) | Compress Image, Batch Compress Images, Resize Image, Batch Resize Images, Convert Image, Crop Image, Rotate / Flip Image, Add Text to Image, Image Metadata Inspector, Equation to Image |
 | Business (4) | Invoice Generator, GST Invoice, POS Billing, GST Filing Prep |
 | Signature (3) | Add Signature to Image, Draw Signature, Type Signature |
