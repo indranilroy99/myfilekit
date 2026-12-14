@@ -43,6 +43,12 @@ const requiredLocalAssets = {
   "assets/vendor/fonts/NotoSans-Regular.ttf": "478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823",
   "assets/vendor/fonts/NotoSansSC-Regular.otf": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
   "assets/vendor/fonts/NotoEmoji-Regular.ttf": "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551",
+  // The Mozilla root store as shipped with Node.js (tls.rootCertificates),
+  // vendored so Verify Signature can check a trust chain offline. Regenerate
+  // deliberately with:
+  //   node -e 'const tls=require("node:tls");require("node:fs").writeFileSync("assets/vendor/cacerts/mozilla-roots.pem",tls.rootCertificates.join("\n")+"\n")'
+  // and update this digest in the same commit.
+  "assets/vendor/cacerts/mozilla-roots.pem": "15783a17671365196e5e4ba6ddea3132df72538fef70be91bbd91f45c85c170f",
 };
 let failed = false;
 

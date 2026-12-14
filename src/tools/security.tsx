@@ -987,6 +987,7 @@ function SignatureCard({ sig, index }: { sig: any; index: number }) {
                 : "Timestamp present — issuer signature not verified (the token's own signature did not check out)")
           : "None — signing time is self-asserted"} />
         <InfoRow label="Digest" value={`${sig.hashName || "SHA-256"} · integrity ${sig.integrity ? "matches" : "MISMATCH"}`} />
+        <InfoRow label="Trust chain" value={sig.chainTrusted === true ? "chains to a trusted root (offline check; revocation not checked)" : sig.chainTrusted === false ? "does not chain to a publicly trusted root" : "not checked"} />
         <InfoRow label="Coverage" value={sig.coversWholeDocument ? "entire document" : "part of the document (additions after signing)"} />
         <InfoRow label="Type" value={sig.subFilter || "adbe.pkcs7.detached"} />
       </dl>

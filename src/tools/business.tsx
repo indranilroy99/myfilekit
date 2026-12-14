@@ -4,14 +4,14 @@ import { safeFilename, withExtension } from "../utils/safe-filename.js";
 import { validateFiles } from "../services/file-validator.js";
 import { downloadBytes, downloadText } from "../services/download.service.js";
 import { STATE_CODES, computeGstInvoice, computePosBill, formatAmount, gstInvoicePdf, gstr1SummaryCsv, gstr1SummaryPdf, gstr1SummaryXlsx, posReceiptPdf, readInvoiceRows, summariseGstr1, summarisePosSession } from "../services/business.service.js";
-import { initialStatus, ToolForm, StatusBox, FileControl, Input, Textarea, Select, PrimaryButton, SecondaryButton, MiniField, runSafely } from "./shared";
+import { initialStatus, ToolForm, StatusBox, FileControl, Input, Textarea, Select, Checkbox, PrimaryButton, SecondaryButton, MiniField, runSafely } from "./shared";
 import type { Tool } from "./shared";
 
-type GstLineItem = { description: string; hsn: string; qty: string; unit: string; rate: string; discountPercent: string; gstRate: string };
+type GstLineItem = { description: string; hsn: string; qty: string; unit: string; rate: string; discountPercent: string; gstRate: string; cessRate: string };
 
 const stateCodeOptions = Object.keys(STATE_CODES).sort((a, b) => Number(a) - Number(b));
 const stateCodeLabels = stateCodeOptions.map((code) => `${code} - ${(STATE_CODES as Record<string, string>)[code]}`);
-const emptyGstLine: GstLineItem = { description: "", hsn: "", qty: "1", unit: "NOS", rate: "", discountPercent: "0", gstRate: "18" };
+const emptyGstLine: GstLineItem = { description: "", hsn: "", qty: "1", unit: "NOS", rate: "", discountPercent: "0", gstRate: "18", cessRate: "0" };
 
 function AmountRow({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return <div className={`flex items-baseline justify-between gap-4 ${strong ? "border-t border-[var(--border)] pt-2 font-black" : "font-bold"}`}>
@@ -32,6 +32,9 @@ function GstInvoiceTool() {
   const [invoiceDate, setInvoiceDate] = useState(today);
   const [placeOfSupply, setPlaceOfSupply] = useState("27");
   const [items, setItems] = useState<GstLineItem[]>([{ ...emptyGstLine }]);
+  const [reverseCharge, setReverseCharge] = useState(false);
+  const [tcsRate, setTcsRate] = useState("0");
+  const [tdsRate, setTdsRate] = useState("0");
   const [status, setStatus] = useState(initialStatus);
 
   const payload = useMemo(() => ({
@@ -40,8 +43,11 @@ function GstInvoiceTool() {
     invoiceNo,
     invoiceDate,
     placeOfSupply,
+    reverseCharge,
+    tcsRate,
+    tdsRate,
     items: items.map((item) => ({ ...item, discountPercent: item.discountPercent, gstRate: item.gstRate })),
-  }), [sellerName, sellerAddress, sellerGstin, buyerName, buyerAddress, buyerGstin, invoiceNo, invoiceDate, placeOfSupply, items]);
+  }), [sellerName, sellerAddress, sellerGstin, buyerName, buyerAddress, buyerGstin, invoiceNo, invoiceDate, placeOfSupply, reverseCharge, tcsRate, tdsRate, items]);
 
   const preview = useMemo(() => {
     try {
@@ -60,12 +66,13 @@ function GstInvoiceTool() {
     setBuyerName(""); setBuyerAddress(""); setBuyerGstin("");
     setInvoiceNo(""); setInvoiceDate(today); setPlaceOfSupply("27");
     setItems([{ ...emptyGstLine }]);
+    setReverseCharge(false); setTcsRate("0"); setTdsRate("0");
     setStatus(initialStatus);
   };
 
   return <ToolForm status={status} onReset={reset}>
     <div className="surface-muted wabi-card-edge p-4 text-sm font-semibold leading-6 text-neutral-600">
-      Builds an Indian GST tax invoice in this browser. The seller's state and the place of supply decide the split: same state means CGST + SGST at half the rate each, different states mean IGST at the full rate. Reverse charge, GST cess, TDS/TCS, and composition-scheme invoices are not handled.
+      Builds an Indian GST tax invoice in this browser. The seller's state and the place of supply decide the split: same state means CGST + SGST at half the rate each, different states mean IGST at the full rate. Compensation cess (per line), reverse charge, TCS 206C(1H), and TDS 194Q are supported; composition-scheme invoices and e-invoice IRN/QR are not.
     </div>
 
     <div className="grid gap-3 sm:grid-cols-2">
@@ -95,17 +102,24 @@ function GstInvoiceTool() {
             {items.length > 1 && <button className="secondary-button" type="button" onClick={() => setItems((previous) => previous.filter((_, position) => position !== index))}>Remove</button>}
           </div>
           <MiniField label="Description" value={item.description} onChange={(value) => updateItem(index, "description", value)} placeholder="Consulting services" />
-          <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid gap-2 sm:grid-cols-4 lg:grid-cols-7">
             <MiniField label="HSN/SAC" value={item.hsn} onChange={(value) => updateItem(index, "hsn", value)} placeholder="998311" />
             <MiniField label="Qty" value={item.qty} onChange={(value) => updateItem(index, "qty", value)} type="number" />
             <MiniField label="Unit" value={item.unit} onChange={(value) => updateItem(index, "unit", value)} placeholder="NOS" />
             <MiniField label="Rate" value={item.rate} onChange={(value) => updateItem(index, "rate", value)} type="number" />
             <MiniField label="Discount %" value={item.discountPercent} onChange={(value) => updateItem(index, "discountPercent", value)} type="number" />
             <MiniField label="GST %" value={item.gstRate} onChange={(value) => updateItem(index, "gstRate", value)} type="number" />
+            <MiniField label="Cess %" value={item.cessRate} onChange={(value) => updateItem(index, "cessRate", value)} type="number" />
           </div>
         </div>
       ))}
       <SecondaryButton label="Add line item" onClick={() => setItems((previous) => [...previous, { ...emptyGstLine }])} />
+    </div>
+
+    <div className="grid gap-3 sm:grid-cols-3">
+      <Checkbox label="Reverse charge (tax payable by recipient)" checked={reverseCharge} onChange={setReverseCharge} />
+      <MiniField label="TCS % (206C(1H), collected by seller)" value={tcsRate} onChange={setTcsRate} type="number" />
+      <MiniField label="TDS % (194Q, deducted by buyer)" value={tdsRate} onChange={setTdsRate} type="number" />
     </div>
 
     {invoice ? (
@@ -134,10 +148,16 @@ function GstInvoiceTool() {
         <div className="grid gap-1 text-sm">
           <AmountRow label="Taxable value" value={formatAmount(invoice.totals.taxable)} />
           {invoice.interState
-            ? <AmountRow label="IGST" value={formatAmount(invoice.totals.igst)} />
-            : <><AmountRow label="CGST" value={formatAmount(invoice.totals.cgst)} /><AmountRow label="SGST" value={formatAmount(invoice.totals.sgst)} /></>}
+            ? <AmountRow label={invoice.reverseCharge ? "IGST (payable by recipient)" : "IGST"} value={formatAmount(invoice.totals.igst)} />
+            : <><AmountRow label={invoice.reverseCharge ? "CGST (payable by recipient)" : "CGST"} value={formatAmount(invoice.totals.cgst)} /><AmountRow label={invoice.reverseCharge ? "SGST (payable by recipient)" : "SGST"} value={formatAmount(invoice.totals.sgst)} /></>}
+          {Number(invoice.totals.cess) ? <AmountRow label={invoice.reverseCharge ? "Cess (payable by recipient)" : "Compensation cess"} value={formatAmount(invoice.totals.cess)} /> : null}
+          {Number(invoice.totals.tcs) ? <AmountRow label={`TCS @ ${invoice.totals.tcsRate}%`} value={formatAmount(invoice.totals.tcs)} /> : null}
           <AmountRow label="Round off" value={formatAmount(invoice.totals.roundOff)} />
           <AmountRow label="Grand total (INR)" value={formatAmount(invoice.totals.grandTotal)} strong />
+          {Number(invoice.totals.tds) ? <>
+            <AmountRow label={`Less TDS @ ${invoice.totals.tdsRate}% (buyer deducts)`} value={`-${formatAmount(invoice.totals.tds)}`} />
+            <AmountRow label="Net payable (INR)" value={formatAmount(invoice.totals.netPayable)} strong />
+          </> : null}
         </div>
         <p className="text-sm font-bold">{invoice.amountInWords}</p>
         {invoice.warnings.length > 0 && (

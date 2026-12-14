@@ -1414,6 +1414,49 @@ test("GST invoice splits intra-state supplies into CGST + SGST at half the rate"
   assert.equal(invoice.amountInWords, "INR One Thousand Five Hundred Thirty Only");
 });
 
+test("GST invoice applies cess, reverse charge, TCS, and TDS correctly", () => {
+  const base = {
+    seller: { name: "Acme Studio", gstin: SELLER_MH },
+    buyer: { name: "Gamma Traders", gstin: BUYER_KA },
+    invoiceNo: "INV-2026-100",
+    placeOfSupply: "29",
+  };
+
+  // Cess: 100 units @ 100 with 28% IGST + 60% cess (aerated-drink territory).
+  const cess = business.computeGstInvoice({ ...base, items: [{ description: "Cola crate", qty: 100, rate: 100, gstRate: 28, cessRate: 60 }] });
+  assert.equal(cess.totals.taxable, 10000);
+  assert.equal(cess.totals.igst, 2800);
+  assert.equal(cess.totals.cess, 6000);
+  assert.equal(cess.totals.grandTotal, 18800);
+  assert.equal(cess.lines[0].cess, 6000);
+
+  // Reverse charge: tax and cess shown but payable by the recipient, so the
+  // grand total is the taxable value alone.
+  const rcm = business.computeGstInvoice({ ...base, reverseCharge: true, items: [{ description: "Freight", qty: 1, rate: 10000, gstRate: 5 }] });
+  assert.equal(rcm.reverseCharge, true);
+  assert.equal(rcm.totals.igst, 500, "the tax is still stated on the invoice");
+  assert.equal(rcm.totals.grandTotal, 10000, "but the supplier does not collect it");
+
+  // TCS 206C(1H): 0.1% on the consideration including GST.
+  const tcs = business.computeGstInvoice({ ...base, tcsRate: 0.1, items: [{ description: "Goods", qty: 1, rate: 100000, gstRate: 18 }] });
+  assert.equal(tcs.totals.tcs, 118, "0.1% of 1,18,000");
+  assert.equal(tcs.totals.grandTotal, 118118);
+
+  // TDS 194Q: 0.1% on the value excluding GST, deducted from what the buyer pays.
+  const tds = business.computeGstInvoice({ ...base, tdsRate: 0.1, items: [{ description: "Goods", qty: 1, rate: 100000, gstRate: 18 }] });
+  assert.equal(tds.totals.tds, 100, "0.1% of 1,00,000 taxable");
+  assert.equal(tds.totals.grandTotal, 118000);
+  assert.equal(tds.totals.netPayable, 117900);
+
+  // Setting both warns that they normally do not apply together.
+  const both = business.computeGstInvoice({ ...base, tcsRate: 0.1, tdsRate: 0.1, items: [{ description: "G", qty: 1, rate: 100, gstRate: 18 }] });
+  assert.ok(both.warnings.some((w) => w.includes("TCS") && w.includes("TDS")), "TCS+TDS warning present");
+
+  // Bad rates are refused.
+  assert.throws(() => business.computeGstInvoice({ ...base, tcsRate: 11, items: [{ description: "G", qty: 1, rate: 100, gstRate: 18 }] }), /TCS rate/);
+  assert.throws(() => business.computeGstInvoice({ ...base, items: [{ description: "G", qty: 1, rate: 100, gstRate: 18, cessRate: 400 }] }), /cess rate/);
+});
+
 test("GST invoice charges IGST at the full rate for inter-state supplies", () => {
   const invoice = business.computeGstInvoice({
     seller: { name: "Acme Studio", gstin: SELLER_MH },
@@ -5328,6 +5371,11 @@ test("sign-pdf + verify-signature: real detached CMS signature round-trips and r
   assert.ok(sig.notBefore instanceof Date && sig.notAfter instanceof Date, "validity dates extracted");
   assert.ok(sig.signingTime instanceof Date, "signing time present");
   assert.match(sig.declaredSigningTime || "", /^D:\d{14}/, "signature dictionary /M date present");
+
+  // Offline trust chain: a self-signed certificate must NOT chain to the
+  // vendored Mozilla root store, and the report says so without erroring.
+  assert.equal(sig.chainTrusted, false, "self-signed cert does not chain to a trusted root");
+  assert.match(sig.chainDetail, /does not chain to a publicly trusted root/);
 });
 
 test("sign-pdf + verify-signature: ECDSA keys sign and verify on every WebCrypto curve", async () => {

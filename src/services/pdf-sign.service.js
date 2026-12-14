@@ -1844,6 +1844,8 @@ async function verifyOneSignature(pdfBytes, range, contentsBytes, audit = { pres
     detail = "Signature invalid: the CMS signature does not verify against the signer certificate's public key (the signature or certificate was altered).";
   }
 
+  const chain = unsupported ? { trusted: null, detail: "" } : await checkTrustChain(signedDataCms, signingTime);
+
   return {
     subjectCommonName: certCommonName(signerCert, "subject"),
     signerCN: certCommonName(signerCert, "subject"),
@@ -1873,6 +1875,8 @@ async function verifyOneSignature(pdfBytes, range, contentsBytes, audit = { pres
     auditTrail: auditTrailPresent ? audit : null,
     tamperFindings,
     identityCaveat: IDENTITY_CAVEAT,
+    chainTrusted: chain.trusted,
+    chainDetail: chain.detail,
     timestamp,
     verdict,
     detail,
@@ -1880,6 +1884,74 @@ async function verifyOneSignature(pdfBytes, range, contentsBytes, audit = { pres
 }
 
 class UnsupportedKeyError extends Error {}
+
+// --- offline trust chain ------------------------------------------------------
+// The Mozilla root store (as shipped with Node.js) is vendored as a PEM bundle,
+// so Verify Signature can say whether the signer chains to a publicly trusted
+// CA without any network. Revocation (OCSP/CRL) still is not checked — that
+// genuinely needs a network — and the report says so.
+
+let rootStorePromise = null;
+
+function base64ToBytes(b64) {
+  if (typeof Buffer !== "undefined") return new Uint8Array(Buffer.from(b64, "base64"));
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function loadTrustedRoots() {
+  if (!rootStorePromise) {
+    rootStorePromise = (async () => {
+      let pem;
+      if (typeof window !== "undefined" && typeof window.document !== "undefined") {
+        const response = await fetch("/assets/vendor/cacerts/mozilla-roots.pem");
+        if (!response.ok) throw new Error("The trusted root store could not be loaded from this origin.");
+        pem = await response.text();
+      } else {
+        const { readFile } = await import("node:fs/promises");
+        pem = await readFile(new URL("../../assets/vendor/cacerts/mozilla-roots.pem", import.meta.url), "utf8");
+      }
+      const certs = [];
+      for (const block of pem.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g) || []) {
+        try {
+          const der = base64ToBytes(block.replace(/-----(BEGIN|END) CERTIFICATE-----/g, "").replace(/\s+/g, ""));
+          const asn = asn1js.fromBER(bufOf(der));
+          if (asn.offset !== -1) certs.push(new pkijs.Certificate({ schema: asn.result }));
+        } catch {
+          // One unparsable root must not take the whole store down.
+        }
+      }
+      if (!certs.length) throw new Error("The trusted root store is empty.");
+      return certs;
+    })().catch((error) => {
+      rootStorePromise = null; // a failed load must not poison later tries
+      throw error;
+    });
+  }
+  return rootStorePromise;
+}
+
+// Whether the signer certificate chains to a trusted root, checked offline.
+// Returns { trusted: boolean|null, detail: string } and never throws.
+async function checkTrustChain(signedDataCms, signingTime) {
+  try {
+    const roots = await loadTrustedRoots();
+    const chainEngine = new pkijs.CertificateChainValidationEngine({
+      trustedCerts: roots,
+      certs: (signedDataCms.certificates || []).filter((c) => c instanceof pkijs.Certificate),
+      checkDate: signingTime instanceof Date ? signingTime : new Date(),
+    });
+    const result = await chainEngine.verify();
+    if (result.result) {
+      return { trusted: true, detail: "The signer certificate chains to a root in the vendored Mozilla trust store (checked offline; revocation is not checked — that needs a network)." };
+    }
+    return { trusted: false, detail: `The signer certificate does not chain to a publicly trusted root${result.resultMessage ? ` (${result.resultMessage})` : ""}. Self-signed and private-CA certificates land here; the signature can still be cryptographically valid.` };
+  } catch (error) {
+    return { trusted: null, detail: `The trust chain could not be checked: ${error?.message || "root store unavailable."}` };
+  }
+}
 
 async function verifySignature(cert, hashName, signature, data) {
   const alg = cert.subjectPublicKeyInfo.algorithm.algorithmId;

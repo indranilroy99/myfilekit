@@ -215,10 +215,18 @@ export function computeGstInvoice(input = {}) {
   }
   const interState = !(sellerStateCode && supplyStateCode && sellerStateCode === supplyStateCode);
 
+  const reverseCharge = Boolean(input.reverseCharge);
+  const tcsRate = input.tcsRate === "" || input.tcsRate == null ? 0 : Number(input.tcsRate);
+  if (!Number.isFinite(tcsRate) || tcsRate < 0 || tcsRate > 10) throw new Error("TCS rate must be between 0 and 10 percent.");
+  const tdsRate = input.tdsRate === "" || input.tdsRate == null ? 0 : Number(input.tdsRate);
+  if (!Number.isFinite(tdsRate) || tdsRate < 0 || tdsRate > 10) throw new Error("TDS rate must be between 0 and 10 percent.");
+  if (tcsRate > 0 && tdsRate > 0) warnings.push("Both TCS and TDS are set. Under section 206C(1H) TCS does not apply when the buyer deducts TDS under 194Q — check which one actually applies.");
+
   let taxablePaise = 0;
   let cgstPaise = 0;
   let sgstPaise = 0;
   let igstPaise = 0;
+  let cessPaise = 0;
   let discountPaise = 0;
 
   const lines = rows.map((item, index) => {
@@ -233,6 +241,10 @@ export function computeGstInvoice(input = {}) {
     const gstRate = item.gstRate === "" || item.gstRate == null ? 0 : Number(item.gstRate);
     if (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 100) throw new Error(`${label}: GST rate must be between 0 and 100 percent.`);
     if (!STANDARD_SLABS.includes(gstRate)) warnings.push(`${label}: ${gstRate}% is not a standard GST slab (${STANDARD_SLABS.join("/")}%).`);
+    // Compensation cess is ad valorem on the same taxable value. Rates above
+    // 100% are real (tobacco), so the cap is generous rather than a slab list.
+    const cessRate = item.cessRate === "" || item.cessRate == null ? 0 : Number(item.cessRate);
+    if (!Number.isFinite(cessRate) || cessRate < 0 || cessRate > 300) throw new Error(`${label}: cess rate must be between 0 and 300 percent.`);
 
     const grossPaise = Math.round(qty * toPaise(rate, `${label} rate`));
     const lineDiscountPaise = Math.round((grossPaise * discountPercent) / 100);
@@ -242,13 +254,15 @@ export function computeGstInvoice(input = {}) {
     const lineCgst = interState ? 0 : Math.round((lineTaxablePaise * gstRate) / 200);
     const lineSgst = interState ? 0 : lineCgst;
     const lineIgst = interState ? Math.round((lineTaxablePaise * gstRate) / 100) : 0;
-    const lineTax = lineCgst + lineSgst + lineIgst;
+    const lineCess = Math.round((lineTaxablePaise * cessRate) / 100);
+    const lineTax = lineCgst + lineSgst + lineIgst + lineCess;
 
     taxablePaise += lineTaxablePaise;
     discountPaise += lineDiscountPaise;
     cgstPaise += lineCgst;
     sgstPaise += lineSgst;
     igstPaise += lineIgst;
+    cessPaise += lineCess;
 
     return {
       index: index + 1,
@@ -268,15 +282,30 @@ export function computeGstInvoice(input = {}) {
       cgst: fromPaise(lineCgst),
       sgst: fromPaise(lineSgst),
       igst: fromPaise(lineIgst),
+      cessRate,
+      cess: fromPaise(lineCess),
       tax: fromPaise(lineTax),
       total: fromPaise(lineTaxablePaise + lineTax),
     };
   });
 
   const taxPaise = cgstPaise + sgstPaise + igstPaise;
-  const beforeRoundPaise = taxablePaise + taxPaise;
+  // Under reverse charge the recipient pays the tax (and cess) to the
+  // government directly, so the amount payable to the supplier excludes them;
+  // the invoice still states them, as the rules require.
+  const leviesPaise = taxPaise + cessPaise;
+  const payableLeviesPaise = reverseCharge ? 0 : leviesPaise;
+  // TCS (206C(1H)) is collected by the seller on the consideration, so it is
+  // computed on the invoice value including GST and added to the total.
+  const beforeTcsPaise = taxablePaise + payableLeviesPaise;
+  const tcsPaise = Math.round((beforeTcsPaise * tcsRate) / 100);
+  const beforeRoundPaise = beforeTcsPaise + tcsPaise;
   const grandTotalPaise = Math.round(beforeRoundPaise / 100) * 100;
   const roundOffPaise = grandTotalPaise - beforeRoundPaise;
+  // TDS (194Q) is deducted by the buyer on the value excluding GST; it reduces
+  // what the buyer remits to the seller, not the invoice value itself.
+  const tdsPaise = Math.round((taxablePaise * tdsRate) / 100);
+  const netPayablePaise = grandTotalPaise - tdsPaise;
 
   return {
     invoiceNo,
@@ -286,6 +315,7 @@ export function computeGstInvoice(input = {}) {
     placeOfSupply: placeOfSupplyCode ? `${placeOfSupplyCode} - ${stateName(placeOfSupplyCode)}` : String(input.placeOfSupply || "").trim(),
     interState,
     supplyType: interState ? "Inter-state (IGST)" : "Intra-state (CGST + SGST)",
+    reverseCharge,
     lines,
     totals: {
       discount: fromPaise(discountPaise),
@@ -293,10 +323,16 @@ export function computeGstInvoice(input = {}) {
       cgst: fromPaise(cgstPaise),
       sgst: fromPaise(sgstPaise),
       igst: fromPaise(igstPaise),
+      cess: fromPaise(cessPaise),
       tax: fromPaise(taxPaise),
+      tcsRate,
+      tcs: fromPaise(tcsPaise),
+      tdsRate,
+      tds: fromPaise(tdsPaise),
       beforeRound: fromPaise(beforeRoundPaise),
       roundOff: fromPaise(roundOffPaise),
       grandTotal: fromPaise(grandTotalPaise),
+      netPayable: fromPaise(netPayablePaise),
     },
     amountInWords: `INR ${amountInWords(fromPaise(grandTotalPaise))} Only`,
     warnings,
@@ -331,6 +367,7 @@ export async function gstInvoicePdf(invoice) {
     { text: `Invoice date: ${invoice.invoiceDate || "-"}`, size: 9 },
     { text: `Place of supply: ${invoice.placeOfSupply || "-"}`, size: 9 },
     { text: `Supply type: ${invoice.supplyType}`, size: 9, bold: true },
+    { text: `Tax payable on reverse charge: ${invoice.reverseCharge ? "Yes" : "No"}`, size: 9, bold: Boolean(invoice.reverseCharge) },
   ]);
   sheet.moveTo(Math.min(sheet.cursor(), rightY));
   sheet.gap(10);
@@ -376,19 +413,33 @@ export async function gstInvoicePdf(invoice) {
   sheet.table(columns, body);
   sheet.gap(10);
 
+  const rcm = Boolean(invoice.reverseCharge);
   const totalRows = [
     ["Taxable value", formatAmount(invoice.totals.taxable)],
     ...(invoice.interState
-      ? [["IGST", formatAmount(invoice.totals.igst)]]
-      : [["CGST", formatAmount(invoice.totals.cgst)], ["SGST", formatAmount(invoice.totals.sgst)]]),
+      ? [[rcm ? "IGST (payable by recipient)" : "IGST", formatAmount(invoice.totals.igst)]]
+      : [
+        [rcm ? "CGST (payable by recipient)" : "CGST", formatAmount(invoice.totals.cgst)],
+        [rcm ? "SGST (payable by recipient)" : "SGST", formatAmount(invoice.totals.sgst)],
+      ]),
+    ...(Number(invoice.totals.cess) ? [[rcm ? "Cess (payable by recipient)" : "Compensation cess", formatAmount(invoice.totals.cess)]] : []),
+    ...(Number(invoice.totals.tcs) ? [[`TCS @ ${trimNumber(invoice.totals.tcsRate)}% (206C(1H))`, formatAmount(invoice.totals.tcs)]] : []),
     ["Round off", formatAmount(invoice.totals.roundOff)],
     ["Grand total (INR)", formatAmount(invoice.totals.grandTotal)],
+    ...(Number(invoice.totals.tds) ? [
+      [`Less TDS @ ${trimNumber(invoice.totals.tdsRate)}% (194Q, deducted by buyer)`, `-${formatAmount(invoice.totals.tds)}`],
+      ["Net payable (INR)", formatAmount(invoice.totals.netPayable)],
+    ] : []),
   ];
   sheet.totals(totalRows);
   sheet.gap(8);
   sheet.paragraph(`Amount in words: ${invoice.amountInWords}`, { size: 9, bold: true });
+  if (rcm) {
+    sheet.gap(4);
+    sheet.paragraph("Tax on this supply is payable by the recipient under reverse charge; the GST and cess shown are not collected by the supplier and are excluded from the grand total.", { size: 8, color: muted });
+  }
   sheet.gap(6);
-  sheet.paragraph("Prepared locally in MyFileKit. Reverse charge, TCS/TDS, and GST cess are not applied by this tool.", { size: 8, color: muted });
+  sheet.paragraph("Prepared locally in MyFileKit. The composition scheme and e-invoice IRN/QR generation are out of scope for this tool.", { size: 8, color: muted });
   return pdf.save();
 }
 
