@@ -30,6 +30,8 @@
 
 MyFileKit is a local-first browser toolkit for common file workflows. It combines 104 working tools in one searchable interface and processes selected files in the browser wherever the underlying format allows it.
 
+![MyFileKit demo: searching for a tool, merging two PDFs locally with the result staying on the device, the Unlock PDF tool, and dark mode](docs/demo.gif)
+
 ## Product Principles
 
 - **Local-first:** supported workflows run without a server upload path.
