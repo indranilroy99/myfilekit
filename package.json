@@ -30,7 +30,7 @@
     "framer-motion": "^12.40.0",
     "katex": "^0.18.4",
     "lucide-react": "^1.18.0",
-    "mammoth": "^1.12.1",
+    "mammoth": "^1.12.3",
     "pdfjs-dist": "^4.10.38",
     "pkijs": "^3.2.5",
     "qrcode": "^1.5.4",
